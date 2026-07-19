@@ -1,14 +1,157 @@
-version: '3.8'
 services:
+
   mongodb:
-    image: mongo:7.0
-    container_name: rag_mongodb
+    image: mongo:7
+    container_name: snrt-mongodb
+    restart: unless-stopped
     ports:
       - "27017:27017"
     volumes:
       - mongo_data:/data/db
+
+  mongo-express:
+    image: mongo-express:latest
+    container_name: snrt-mongo-express
+    restart: unless-stopped
+    ports:
+      - "8081:8081"
     environment:
-      MONGO_INITDB_DATABASE: rag_project
+      ME_CONFIG_MONGODB_SERVER: mongodb
+      ME_CONFIG_BASICAUTH: "false"
+    depends_on:
+      - mongodb
+
+  ollama:
+    image: ollama/ollama:latest
+    container_name: snrt-ollama
+    restart: unless-stopped
+    ports:
+      - "11434:11434"
+    volumes:
+      - ollama_models:/root/.ollama
+
+  tika:
+    image: apache/tika:latest
+    container_name: snrt-tika
+    restart: unless-stopped
+    ports:
+      - "9998:9998"
+
+  solr:
+    image: solr:9
+    container_name: snrt-solr
+    restart: unless-stopped
+    ports:
+      - "8983:8983"
+    command: solr-precreate snrt_core
+    volumes:
+      - solr_data:/var/solr
+
+  ingestion:
+    build: ./services/ingestion
+    container_name: snrt-ingestion
+    restart: unless-stopped
+    env_file:
+      - .env
+    volumes:
+      - ./data:/app/data
+    depends_on:
+      - mongodb
+      - document-service
+      - whisper-service
+      - llm-service
+      - indexation-service
+
+  whisper-service:
+    build: ./services/whisper
+    container_name: snrt-whisper
+    restart: unless-stopped
+    ports:
+      - "8001:8000"
+    volumes:
+      - ./data:/app/data
+    env_file:
+      - .env
+
+  document-service:
+    build: ./services/tika
+    container_name: snrt-document
+    restart: unless-stopped
+    depends_on:
+      - tika
+    ports:
+      - "8002:8000"
+    env_file:
+      - .env
+    volumes:
+      - ./data:/app/data
+
+  llm-service:
+    build: ./services/llm
+    container_name: snrt-llm
+    restart: unless-stopped
+    depends_on:
+      - ollama
+    env_file:
+      - .env
+    ports:
+      - "8003:8000"
+
+  indexation-service:
+    build: ./services/indexation
+    container_name: snrt-indexation
+    restart: unless-stopped
+    depends_on:
+      - solr
+    env_file:
+      - .env
+    ports:
+      - "8004:8000"
+  
+  api:
+    build: ./services/api
+    container_name: snrt-api
+    ports:
+      - "8080:8000"
+    depends_on:
+      - mongodb
+      - solr
+    env_file: .env
+    restart: unless-stopped
+
+  frontend:
+    build: ./services/frontend
+    container_name: snrt-frontend
+    ports:
+      - "3000:80"
+    depends_on:
+      - api
+    restart: unless-stopped
+
+  chromadb:
+    image: chromadb/chroma
+    container_name: snrt-chromadb
+    ports:
+      - "8005:8000"
+    volumes:
+      - chroma_data:/chroma/chroma
+    restart: unless-stopped
+
+  rag:
+    build: ./services/rag
+    container_name: snrt-rag
+    ports:
+      - "8090:8000"
+    depends_on:
+      - mongodb
+      - ollama
+      - chromadb
+    env_file: .env
+    restart: unless-stopped
+    
 
 volumes:
   mongo_data:
+  ollama_models:
+  solr_data:
+  chroma_data:

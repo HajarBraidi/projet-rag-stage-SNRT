@@ -1,0 +1,4 @@
+watchdog
+pymongo
+python-dotenv
+requests

@@ -1,0 +1,6 @@
+fastapi
+uvicorn
+python-multipart
+requests
+langdetect
+python-dotenv
