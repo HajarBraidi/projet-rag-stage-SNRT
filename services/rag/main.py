@@ -30,10 +30,10 @@ class ChatRequest(BaseModel):
 def get_embedding(text: str):
     response = requests.post(
         f"{OLLAMA_URL}/api/embeddings",
-        json={"model": "nomic-embed-text", "prompt": text}
+        json={"model": "nomic-embed-text", "prompt": text, "keep_alive": "30m"},
+        timeout=60
     )
     return response.json()["embedding"]
-
 
 def generate_answer(question: str, context_chunks: list):
     context = "\n\n---\n\n".join(context_chunks)
@@ -49,11 +49,23 @@ Question : {question}
 Réponse :"""
 
     response = requests.post(
-        f"{OLLAMA_URL}/api/generate",
-        json={"model": "llama3.2:3b", "prompt": prompt, "stream": False}
-    )
-    return response.json()["response"]
+    f"{OLLAMA_URL}/api/generate",
+    json={
+        "model": "llama3.2:3b",
+        "prompt": prompt,
+        "stream": False,
+        "keep_alive": "30m"
+    },
+    timeout=300
+)
 
+    data = response.json()
+
+    if "response" not in data:
+        print(f"Erreur Ollama : {data}")
+        return f"Erreur lors de la génération : {data.get('error', 'erreur inconnue')}"
+
+    return data["response"]
 
 @app.get("/health")
 def health():

@@ -8,6 +8,12 @@ services:
       - "27017:27017"
     volumes:
       - mongo_data:/data/db
+    healthcheck:
+      test: ["CMD", "mongosh", "--eval", "db.adminCommand('ping')"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
 
   mongo-express:
     image: mongo-express:latest
@@ -19,7 +25,8 @@ services:
       ME_CONFIG_MONGODB_SERVER: mongodb
       ME_CONFIG_BASICAUTH: "false"
     depends_on:
-      - mongodb
+      mongodb:
+        condition: service_healthy
 
   ollama:
     image: ollama/ollama:latest
@@ -29,6 +36,12 @@ services:
       - "11434:11434"
     volumes:
       - ollama_models:/root/.ollama
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 15s
+      timeout: 10s
+      retries: 5
+      start_period: 30s
 
   tika:
     image: apache/tika:latest
@@ -56,11 +69,16 @@ services:
     volumes:
       - ./data:/app/data
     depends_on:
-      - mongodb
-      - document-service
-      - whisper-service
-      - llm-service
-      - indexation-service
+      mongodb:
+        condition: service_healthy
+      document-service:
+        condition: service_healthy
+      whisper-service:
+        condition: service_healthy
+      llm-service:
+        condition: service_healthy
+      indexation-service:
+        condition: service_healthy
 
   whisper-service:
     build: ./services/whisper
@@ -72,6 +90,12 @@ services:
       - ./data:/app/data
     env_file:
       - .env
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health', timeout=5)"]
+      interval: 15s
+      timeout: 10s
+      retries: 5
+      start_period: 40s
 
   document-service:
     build: ./services/tika
@@ -85,17 +109,30 @@ services:
       - .env
     volumes:
       - ./data:/app/data
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/docs', timeout=5)"]
+      interval: 15s
+      timeout: 10s
+      retries: 5
+      start_period: 20s
 
   llm-service:
     build: ./services/llm
     container_name: snrt-llm
     restart: unless-stopped
     depends_on:
-      - ollama
+      ollama:
+        condition: service_started
     env_file:
       - .env
     ports:
       - "8003:8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/docs', timeout=5)"]
+      interval: 15s
+      timeout: 10s
+      retries: 5
+      start_period: 20s
 
   indexation-service:
     build: ./services/indexation
@@ -107,17 +144,31 @@ services:
       - .env
     ports:
       - "8004:8000"
-  
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/docs', timeout=5)"]
+      interval: 15s
+      timeout: 10s
+      retries: 5
+      start_period: 20s
+
   api:
     build: ./services/api
     container_name: snrt-api
     ports:
       - "8080:8000"
     depends_on:
-      - mongodb
-      - solr
+      mongodb:
+        condition: service_healthy
+      solr:
+        condition: service_started
     env_file: .env
     restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health', timeout=5)"]
+      interval: 15s
+      timeout: 10s
+      retries: 5
+      start_period: 20s
 
   frontend:
     build: ./services/frontend
@@ -125,8 +176,15 @@ services:
     ports:
       - "3000:80"
     depends_on:
-      - api
+      api:
+        condition: service_healthy
     restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "--spider", "-q", "http://localhost:80"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
 
   chromadb:
     image: chromadb/chroma
@@ -143,12 +201,32 @@ services:
     ports:
       - "8090:8000"
     depends_on:
-      - mongodb
-      - ollama
-      - chromadb
+      mongodb:
+        condition: service_healthy
+      ollama:
+        condition: service_started
+      chromadb:
+        condition: service_started
     env_file: .env
     restart: unless-stopped
-    
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/docs', timeout=5)"]
+      interval: 15s
+      timeout: 10s
+      retries: 5
+      start_period: 20s
+
+  audio-preprocessing:
+    build: ./services/audio-preprocessing
+    container_name: snrt-audio-preprocessing
+    ports:
+      - "8006:8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health', timeout=5)"]
+      interval: 15s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
 
 volumes:
   mongo_data:

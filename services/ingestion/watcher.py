@@ -43,6 +43,11 @@ INDEX_SERVICE = os.getenv(
     "http://indexation-service:8000"
 )
 
+AUDIO_PREPROCESSING_SERVICE = os.getenv(
+    "AUDIO_PREPROCESSING_SERVICE",
+    "http://audio-preprocessing:8000"
+)
+
 # -----------------------------
 
 AUDIO_EXTS = (
@@ -79,6 +84,16 @@ def extraire_document(path):
 
     r.raise_for_status()
 
+    return r.json()
+
+def classifier_audio(chemin):
+    with open(chemin, "rb") as f:
+        r = requests.post(
+            f"{AUDIO_PREPROCESSING_SERVICE}/classify-audio",
+            files={"file": f},
+            timeout=120
+        )
+    r.raise_for_status()
     return r.json()
 
 
@@ -220,11 +235,41 @@ def traiter_audio(chemin):
 
     try:
 
+        # Étape 1 : on détermine d'abord si c'est de la parole ou de la musique,
+        # avant de payer le coût d'une transcription Whisper complète.
+        classification = classifier_audio(chemin)
+        type_dominant = classification.get("type_dominant", "parole")
+
+        print(f"Classification : {type_dominant} (route: {classification.get('route_recommandee')})")
+
+        db.audio_transcriptions.delete_one({"nom_fichier": nom})
+
+        # Cas MUSIQUE : on enregistre le document sans transcription,
+        # pas d'appel Whisper ni LLM, pas d'indexation Solr (rien à chercher
+        # en texte plein pour un contenu purement musical).
+        if type_dominant == "musique":
+
+            db.audio_transcriptions.insert_one({
+                "nom_fichier": nom,
+                "chemin": chemin,
+                "type_contenu": "musique",
+                "texte": None,
+                "resume": None,
+                "topics": [],
+                "mots_cles": [],
+                "classification_audio": classification,
+                "date_ingestion": datetime.now()
+            })
+
+            print("MongoDB : OK (musique, pas de transcription)")
+            return
+
+        # Cas PAROLE : pipeline normal, inchangé
         resultat = transcrire_audio(chemin)
 
         texte = resultat["texte"]
-
         langue = resultat["langue"]
+        langue_confiance = resultat.get("langue_confiance")
 
         if len(texte.strip()) < 10:
             print("Transcription vide.")
@@ -232,28 +277,18 @@ def traiter_audio(chemin):
 
         analyse = analyser(texte, langue)
 
-        db.audio_transcriptions.delete_one({
-
-            "nom_fichier": nom
-
-        })
-
         inserted = db.audio_transcriptions.insert_one({
 
             "nom_fichier": nom,
-
             "chemin": chemin,
-
+            "type_contenu": "parole",
             "texte": texte,
-
             "langue": langue,
-
+            "langue_confiance": langue_confiance,
             "resume": analyse["resume"],
-
             "topics": analyse["topics"],
-
             "mots_cles": analyse["mots_cles"],
-
+            "classification_audio": classification,
             "date_ingestion": datetime.now()
 
         })
@@ -263,17 +298,11 @@ def traiter_audio(chemin):
         indexer({
 
             "id": str(inserted.inserted_id),
-
             "nom_fichier": nom,
-
             "texte": texte,
-
             "resume": analyse["resume"],
-
             "topics": analyse["topics"],
-
             "mots_cles": analyse["mots_cles"],
-
             "type_doc": "audio"
 
         })
