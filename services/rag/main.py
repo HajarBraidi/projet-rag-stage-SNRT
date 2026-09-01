@@ -24,7 +24,7 @@ collection = client_chroma.get_or_create_collection("snrt_docs")
 
 class ChatRequest(BaseModel):
     question: str
-    top_k: int = 5
+    top_k: int = 3
 
 
 def get_embedding(text: str):
@@ -56,7 +56,7 @@ Réponse :"""
         "stream": False,
         "keep_alive": "30m"
     },
-    timeout=300
+    timeout=600
 )
 
     data = response.json()
@@ -76,13 +76,38 @@ def health():
 def chat(req: ChatRequest):
     query_embedding = get_embedding(req.question)
 
+    # On demande davantage de résultats que top_k, car plusieurs chunks
+    # peuvent provenir du même document (chunking) — on veut ensuite ne
+    # garder que des documents distincts.
+    n_candidats = req.top_k * 4
+
     results = collection.query(
         query_embeddings=[query_embedding],
-        n_results=req.top_k
+        n_results=n_candidats
     )
 
-    chunks = results["documents"][0]
-    sources = results["metadatas"][0]
+    candidats_documents = results["documents"][0]
+    candidats_metadonnees = results["metadatas"][0]
+
+    # Déduplication : on ne garde qu'un seul chunk par document source
+    # (le premier rencontré = le plus pertinent, car ChromaDB trie déjà
+    # par similarité décroissante), jusqu'à obtenir top_k documents uniques.
+    chunks = []
+    sources = []
+    doc_ids_vus = set()
+
+    for chunk_texte, metadata in zip(candidats_documents, candidats_metadonnees):
+        doc_id = metadata.get("doc_id")
+
+        if doc_id in doc_ids_vus:
+            continue
+
+        doc_ids_vus.add(doc_id)
+        chunks.append(chunk_texte)
+        sources.append(metadata)
+
+        if len(chunks) >= req.top_k:
+            break
 
     if not chunks:
         return {"answer": "Aucune information trouvée dans la base.", "sources": []}

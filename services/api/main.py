@@ -14,6 +14,8 @@ from fastapi.security import OAuth2PasswordBearer
 from datetime import datetime
 from typing import Literal
 from collections import Counter
+import time
+
 
 
 
@@ -492,4 +494,55 @@ def dashboard_personnel(current_user: dict = Depends(get_current_user)):
         "total_activite": len(entries),
         "par_type": [{"type": k, "total": v} for k, v in par_type.items()],
         "evolution": evolution,
+    }
+
+SERVICES_A_SURVEILLER = [
+    {"nom": "MongoDB", "type": "mongo"},
+    {"nom": "Solr", "url": "http://snrt-solr:8983/solr/admin/cores?action=STATUS"},
+    {"nom": "Ollama", "url": "http://snrt-ollama:11434/api/tags"},
+    {"nom": "Tika", "url": "http://snrt-tika:9998/tika"},
+    {"nom": "ChromaDB", "url": "http://snrt-chromadb:8000/api/v1/heartbeat"},
+    {"nom": "Document Service", "url": "http://document-service:8000/docs"},
+    {"nom": "Whisper Service", "url": "http://whisper-service:8000/health"},
+    {"nom": "LLM Service", "url": "http://llm-service:8000/docs"},
+    {"nom": "Indexation Service", "url": "http://indexation-service:8000/docs"},
+    {"nom": "RAG (Chat)", "url": "http://snrt-rag:8000/docs"},
+    {"nom": "Audio Preprocessing", "url": "http://audio-preprocessing:8000/health"},
+]
+
+
+def verifier_service(service):
+    debut = time.time()
+
+    if service.get("type") == "mongo":
+        try:
+            client.admin.command("ping")
+            temps_ms = round((time.time() - debut) * 1000)
+            return {"nom": service["nom"], "statut": "up", "temps_reponse_ms": temps_ms}
+        except Exception as e:
+            return {"nom": service["nom"], "statut": "down", "temps_reponse_ms": None, "erreur": str(e)}
+
+    try:
+        r = requests.get(service["url"], timeout=5)
+        temps_ms = round((time.time() - debut) * 1000)
+        if r.status_code < 500:
+            return {"nom": service["nom"], "statut": "up", "temps_reponse_ms": temps_ms}
+        return {"nom": service["nom"], "statut": "down", "temps_reponse_ms": temps_ms, "erreur": f"HTTP {r.status_code}"}
+    except Exception as e:
+        return {"nom": service["nom"], "statut": "down", "temps_reponse_ms": None, "erreur": str(e)}
+        
+
+@app.get("/monitoring/status")
+def monitoring_status():
+    resultats = [verifier_service(s) for s in SERVICES_A_SURVEILLER]
+
+    # On ajoute l'API elle-même : si cette route répond, elle est up par définition
+    resultats.insert(0, {"nom": "API (ce service)", "statut": "up", "temps_reponse_ms": 0})
+
+    total_up = sum(1 for r in resultats if r["statut"] == "up")
+
+    return {
+        "services": resultats,
+        "total_up": total_up,
+        "total": len(resultats),
     }

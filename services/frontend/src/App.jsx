@@ -11,6 +11,7 @@ import Historique from "./components/Historique";
 import { apiAvecToken } from "./utils/api";
 import Dashboard from "./components/Dashboard";
 import DocumentsEditor from "./components/DocumentsEditor";
+import Monitoring from "./components/Monitoring";
 
 const API_URL = import.meta.env.VITE_API_URL || "http://localhost:8080";
 
@@ -133,6 +134,14 @@ function App() {
         >
         Documents
         </button>
+        <button
+        role="tab"
+        aria-selected={mode === "monitoring"}
+        className={mode === "monitoring" ? "mode-tab active" : "mode-tab"}
+        onClick={() => setMode("monitoring")}
+        >
+        Monitoring
+        </button>
         </div>
 
         {mode === "search" && (
@@ -186,6 +195,7 @@ function App() {
 )}
       {mode === "dashboard" && <Dashboard />}
       {mode === "documents" && <DocumentsEditor />}
+      {mode === "monitoring" && <Monitoring />}
     </div>
   );
 }
